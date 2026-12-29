@@ -1,7 +1,7 @@
 /// <reference path="./onlinestream-provider.d.ts" />
 /// <reference path="./core.d.ts" />
 
-const DEFAULT_BASE_URL = "https://animeunity.cx";
+const DEFAULT_BASE_URL = "https://animeunity.cv";
 const VIXCLOUD_ORIGIN = "https://vixcloud.cc";
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const SEARCH_PAGE_SIZE = 30;
@@ -29,7 +29,7 @@ type HlsStream = { quality: string; url: string };
 type RequestHeaders = { [name: string]: string };
 
 class Provider {
-    private readonly apiBaseUrl = this.normalizeBaseUrl("{{baseUrl}}");
+    private readonly apiBaseUrl = DEFAULT_BASE_URL;
 
     getSettings(): Settings {
         return { episodeServers: ["Server1"], supportsDub: true };
@@ -91,7 +91,8 @@ class Provider {
         if (!embedUrl || String(page.props?.video?.id) !== episode.id) {
             throw new Error("AnimeUnity episode is missing the requested video embed");
         }
-        const embedHtml = await this.getText(embedUrl.trim(), "VixCloud embed");
+        // VixCloud rejects the embed request with Seanime's default Chrome impersonation.
+        const embedHtml = await this.getText(embedUrl.trim(), "VixCloud embed", { noCloudflareBypass: true });
         const playlistUrl = this.buildPlaylistUrl(this.parseMasterPlaylist(embedHtml), embedHtml);
         const playlistContent = await this.getText(playlistUrl, "VixCloud playlist");
         const videoSources = this.parseHlsPlaylist(playlistContent, playlistUrl).map(stream => ({
@@ -227,8 +228,13 @@ class Provider {
     }
 
     private normalizeBaseUrl(configured: string): string {
-        const url = configured.startsWith("{{") ? DEFAULT_BASE_URL : configured.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL;
-        return /^https?:\/\/(?:www\.)?animeunity\.(?:co|so|to|cx)$/i.test(url) ? DEFAULT_BASE_URL : url;
+        const url = configured.startsWith("{{")
+            ? DEFAULT_BASE_URL
+            : configured.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL;
+
+        return /^https?:\/\/(?:www\.)?animeunity\.(?:co|so|to|cx|cv)$/i.test(url)
+            ? DEFAULT_BASE_URL
+            : url;
     }
 
     private getVixCloudHeaders(embedUrl: string): RequestHeaders {
@@ -236,8 +242,7 @@ class Provider {
         return { "Origin": origin, "Referer": `${origin}/`, "User-Agent": USER_AGENT };
     }
 
-    
-    private async getText(url: string, label: string): Promise<string> {
+    private async getText(url: string, label: string, options: Pick<FetchOptions, "noCloudflareBypass"> = {}): Promise<string> {
         const hostname = new URL(url).hostname;
         const vixcloudHostname = new URL(VIXCLOUD_ORIGIN).hostname;
 
@@ -245,6 +250,7 @@ class Provider {
             hostname.endsWith(`.${vixcloudHostname}`);
 
         const response = await fetch(url, {
+            ...options,
             headers: isVixCloud ? this.getVixCloudHeaders(url) : { "User-Agent": USER_AGENT },
         });
 
